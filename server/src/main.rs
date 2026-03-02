@@ -1,4 +1,5 @@
 mod server;
+mod stock;
 
 use std::{net::TcpListener, thread};
 
