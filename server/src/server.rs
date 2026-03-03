@@ -7,10 +7,12 @@ use std::{
 };
 
 pub fn handle_client(stream: TcpStream) {
+    let sender_addr = "127.0.0.1:0";
+
     let mut writer = stream.try_clone().expect("Error while cloning");
     let mut reader = BufReader::new(stream);
 
-    let _ = writer.write_all(b"Welcome\n");
+    let _ = writer.write_all(b"Welcome to market data streaming system\n");
     let _ = writer.flush();
 
     let mut line = String::new();
@@ -39,11 +41,11 @@ pub fn handle_client(stream: TcpStream) {
                             println!("Stream data started to {} for {}", addr, tickers);
                             let tickers: Vec<&str> = tickers.split(',').collect();
 
-                            match StockSender::new(addr) {
+                            match StockSender::new(sender_addr) {
                                 Ok(sender) => {
                                     let _ = sender.start_broadcasting(addr, 1000, &tickers);
                                 }
-                                Err(e) => println!("Sending error: {e}\n"),
+                                Err(e) => eprintln!("Sending error: {e}\n"),
                             }
 
                             format!("Your data: {} {:?}\n", addr, tickers)
@@ -76,11 +78,15 @@ impl StockSender {
 
     fn send_to(
         &self,
-        quote: &StockQuote,
+        quotes: &Vec<StockQuote>,
         target_addr: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let quote = quote.to_string();
-        self.socket.send_to(quote.as_bytes(), target_addr)?;
+        let mut prepared_data = String::new();
+        for quote in quotes {
+            let quote = quote.to_string();
+            prepared_data.push_str(&format!("{},", quote));
+        }
+        self.socket.send_to(prepared_data.as_bytes(), target_addr)?;
         Ok(())
     }
 
@@ -93,13 +99,14 @@ impl StockSender {
         println!("Broadcasting started: {} {}", target_addr, interval_ms);
 
         loop {
-            let quote = StockQuote::generate(tickers[0]);
-            match self.send_to(&quote, target_addr) {
+            let mut quotes: Vec<StockQuote> = Vec::new();
+            for ticker in tickers {
+                let quote = StockQuote::generate(ticker);
+                quotes.push(quote);
+            }
+            match self.send_to(&quotes, target_addr) {
                 Ok(_) => {
-                    println!(
-                        "Sended: T:{} P:{} V:{} T:{}",
-                        quote.ticker, quote.price, quote.volume, quote.timestamp
-                    );
+                    println!("Data sended: {:?}\n", quotes);
                 }
                 Err(e) => eprintln!("Sending error: {}", e),
             }
