@@ -12,56 +12,49 @@ pub fn handle_client(stream: TcpStream) {
     let mut writer = stream.try_clone().expect("Error while cloning");
     let mut reader = BufReader::new(stream);
 
-    let _ = writer.write_all(b"Welcome to market data streaming system\n");
-    let _ = writer.flush();
-
     let mut line = String::new();
 
-    loop {
-        line.clear();
-
-        match reader.read_line(&mut line) {
-            Ok(0) => {
+    match reader.read_line(&mut line) {
+        Ok(0) => {
+            return;
+        }
+        Ok(_) => {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
                 return;
             }
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
 
-                let mut parts = trimmed.split_whitespace();
+            let mut parts = trimmed.split_whitespace();
 
-                let response = match parts.next() {
-                    Some("STREAM") => {
-                        let addr = parts.next();
-                        let tickers = parts.next();
+            let response = match parts.next() {
+                Some("STREAM") => {
+                    let addr = parts.next();
+                    let tickers = parts.next();
 
-                        if let (Some(addr), Some(tickers)) = (addr, tickers) {
-                            println!("Stream data started to {} for {}", addr, tickers);
-                            let tickers: Vec<&str> = tickers.split(',').collect();
+                    if let (Some(addr), Some(tickers)) = (addr, tickers) {
+                        println!("Stream data started to {} for {}", addr, tickers);
+                        let tickers: Vec<&str> = tickers.split(',').collect();
 
-                            match StockSender::new(sender_addr) {
-                                Ok(sender) => {
-                                    let _ = sender.start_broadcasting(addr, 1000, &tickers);
-                                }
-                                Err(e) => eprintln!("Sending error: {e}\n"),
+                        match StockSender::new(sender_addr) {
+                            Ok(sender) => {
+                                let _ = sender.start_broadcasting(addr, 1000, &tickers);
                             }
-
-                            format!("Your data: {} {:?}\n", addr, tickers)
-                        } else {
-                            "Error: usage STREAM <address> <ticker1,ticker2>".to_string()
+                            Err(e) => eprintln!("Sending error: {e}\n"),
                         }
-                    }
-                    _ => "Unknown command\n".to_string(),
-                };
 
-                let _ = writer.write_all(response.as_bytes());
-                let _ = writer.flush();
-            }
-            Err(_) => {
-                return;
-            }
+                        format!("Your data: {} {:?}\n", addr, tickers)
+                    } else {
+                        "Error: usage STREAM <address> <ticker1,ticker2>".to_string()
+                    }
+                }
+                _ => "Unknown command\n".to_string(),
+            };
+
+            let _ = writer.write_all(response.as_bytes());
+            let _ = writer.flush();
+        }
+        Err(_) => {
+            return;
         }
     }
 }

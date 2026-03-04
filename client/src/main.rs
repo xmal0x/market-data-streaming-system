@@ -1,5 +1,6 @@
 use std::{
-    io::{self, BufRead, BufReader, Write},
+    fs::File,
+    io::{self, BufRead, Write},
     net::TcpStream,
 };
 
@@ -30,17 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("params: {} {} {}\n\n", server, bind_addr, file);
 
-    let (mut stream, _) = connect(&server)?;
+    let mut stream = TcpStream::connect(server)?;
 
-    let stdin = io::stdin();
-    print!("system>");
-    io::stdout().flush()?;
+    let tickers = read_tikers(&file).map_err(Box::new)?;
 
-    let mut input = String::new();
-    stdin.read_line(&mut input)?;
-    let trimmed = input.trim();
-
-    stream.write_all(trimmed.as_bytes())?;
+    stream.write_all(format!("STREAM {} {}", bind_addr, tickers.join(",")).as_bytes())?;
     stream.write_all(b"\n")?;
     stream.flush()?;
 
@@ -53,13 +48,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn connect(addr: &str) -> io::Result<(TcpStream, BufReader<TcpStream>)> {
-    let stream = TcpStream::connect(addr)?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+fn read_tikers(filename: &str) -> Result<Vec<String>, std::io::Error> {
+    let f = File::open(filename)?;
+    let reader = io::BufReader::new(f);
 
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    println!("{}", line);
+    let mut data: Vec<String> = Vec::new();
 
-    Ok((stream, reader))
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+
+        if line.is_empty() {
+            continue;
+        }
+
+        data.push(line.to_string());
+    }
+
+    Ok(data)
 }
