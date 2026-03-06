@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, BufReader, Write},
     net::TcpStream,
 };
 
@@ -30,19 +30,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = cli.file;
 
     println!("params: {} {} {}\n\n", server, bind_addr, file);
+    {
+        let mut stream = TcpStream::connect(server)?;
 
-    let mut stream = TcpStream::connect(server)?;
+        let tickers = read_tikers(&file).map_err(Box::new)?;
 
-    let tickers = read_tikers(&file).map_err(Box::new)?;
+        stream.write_all(format!("STREAM {} {}", bind_addr, tickers.join(",")).as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()?;
 
-    stream.write_all(format!("STREAM {} {}", bind_addr, tickers.join(",")).as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
+        let mut line = String::new();
+        let mut reader = BufReader::new(stream);
+        reader.read_line(&mut line)?;
+        if !line.starts_with("OK") {
+            return Err(format!("Server rejected command: {}", line.trim()).into());
+        }
+        print!("FROM SERVER: {}", line);
+    }
+
+    println!("Command accepted, starting UDP receiver");
 
     let receiver = StockReceiver::new(&bind_addr)?;
     let handle = receiver.start_in_thread();
-
     println!("Start receving data...");
+
     let _ = handle.join();
 
     Ok(())

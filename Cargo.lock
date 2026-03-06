@@ -103,6 +103,7 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "market_data",
 ]
 
 [[package]]
@@ -140,6 +141,13 @@ name = "libc"
 version = "0.2.182"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6800badb6cb2082ffd7b6a67e6125bb39f18782f793520caee8cb8846be06112"
+
+[[package]]
+name = "market_data"
+version = "0.1.0"
+dependencies = [
+ "rand",
+]
 
 [[package]]
 name = "once_cell_polyfill"
@@ -213,7 +221,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
- "rand",
+ "market_data",
 ]
 
 [[package]]
