@@ -1,14 +1,21 @@
+use log::{debug, error};
+use market_data::StockQuote;
 use std::{
+    collections::HashSet,
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpStream, UdpSocket},
     str::FromStr,
-    thread::{self, JoinHandle},
+    sync::mpsc::{self, TryRecvError},
+    thread::{self},
     time::{Duration, Instant},
 };
 
-use market_data::StockQuote;
+pub enum DispatcherMessage {
+    Quotes(Vec<StockQuote>),
+    AddClient(mpsc::Sender<Vec<StockQuote>>),
+}
 
-pub fn handle_client(mut stream: TcpStream) {
+pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<DispatcherMessage>) {
     let sender_addr = "127.0.0.1:0";
 
     let mut reader = BufReader::new(&stream);
@@ -33,8 +40,8 @@ pub fn handle_client(mut stream: TcpStream) {
                     let tickers = parts.next();
 
                     if let (Some(addr), Some(tickers)) = (addr, tickers) {
-                        let tickers: Vec<String> = tickers
-                            .split(",")
+                        let tickers: HashSet<String> = tickers
+                            .split(',')
                             .map(|t| t.trim().to_string())
                             .filter(|t| !t.is_empty())
                             .collect();
@@ -44,16 +51,34 @@ pub fn handle_client(mut stream: TcpStream) {
 
                             match StockSender::new(sender_addr) {
                                 Ok(sender) => {
-                                    let _ = thread::spawn(move || {
-                                        println!("UDP broadcast thread started");
-                                        sender.start_broadcasting(addr, 1000, tickers);
-                                    });
+                                    let (dispatch_sender, dispatch_receiver) = mpsc::channel();
+                                    match channel_sender
+                                        .send(DispatcherMessage::AddClient(dispatch_sender))
+                                    {
+                                        Ok(_) => {
+                                            let _ = thread::spawn(move || {
+                                                println!("UDP broadcast thread started");
+                                                sender.start_broadcasting(
+                                                    addr,
+                                                    1000,
+                                                    tickers,
+                                                    dispatch_receiver,
+                                                );
+                                            });
+                                            format!("OK\n").to_string()
+                                        }
+                                        Err(e) => {
+                                            error!("AddClient send error: {e}");
+                                            "ERROR: dispatcher unavailable\n".to_string()
+                                        }
+                                    }
                                 }
-                                Err(e) => eprintln!("Sending error: {e}\n"),
+                                Err(e) => {
+                                    error!("Sending error: {e}\n");
+                                    "ERROR: failed to create udp sender\n".to_string()
+                                }
                             }
-                            format!("OK\n")
                         } else {
-                            eprintln!("Empty tickers!\n");
                             "ERROR: Empty tickers!".to_string()
                         }
                     } else {
@@ -64,11 +89,11 @@ pub fn handle_client(mut stream: TcpStream) {
             };
 
             if let Err(e) = stream.write_all(response.as_bytes()) {
-                eprintln!("write_all Error: {e}");
+                error!("write_all Error: {e}");
             };
 
             if let Err(e) = stream.flush() {
-                eprintln!("flush Error: {e}");
+                error!("flush Error: {e}");
             }
         }
         Err(_) => {
@@ -111,53 +136,67 @@ impl StockSender {
         &self,
         target_addr: String,
         interval_ms: u64,
-        tickers: Vec<String>,
+        tickers: HashSet<String>,
+        data_receiver: mpsc::Receiver<Vec<StockQuote>>,
     ) -> () {
         println!("Broadcasting started: {} {}", target_addr, interval_ms);
 
         let mut last_ping = Instant::now();
-        let mut last_send = Instant::now();
         let ping_timeout = Duration::from_secs(10);
-        self.socket
+        if let Err(e) = self
+            .socket
             .set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
+        {
+            error!("Set timeout error {}", e);
+            return;
+        }
 
         loop {
+            match data_receiver.try_recv() {
+                Ok(data) => {
+                    let filtered = data
+                        .into_iter()
+                        .filter(|quote| tickers.contains(&quote.ticker))
+                        .collect();
+
+                    match self.send_to(&filtered, &target_addr) {
+                        Ok(_) => {
+                            debug!("Data sended: {:?}\n", filtered);
+                        }
+                        Err(e) => error!("Sending error: {}", e),
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    error!("Disconnected");
+                    return;
+                }
+            };
+
             let mut buf = [0u8; 1024];
 
             match self.socket.recv_from(&mut buf) {
                 Ok((number_of_bytes, sender_addr)) => {
-                    if sender_addr == SocketAddr::from_str(&target_addr).unwrap() {
-                        let data = str::from_utf8(&buf[..number_of_bytes]).unwrap();
-                        if data == "PING" {
-                            println!("PING RECEVED from {}", sender_addr);
-                            last_ping = Instant::now();
+                    if let Ok(target_addr) = SocketAddr::from_str(&target_addr) {
+                        // PING must be from same address that was provided in STREAM command
+                        if sender_addr == target_addr {
+                            if let Ok(data) = str::from_utf8(&buf[..number_of_bytes]) {
+                                if data == "PING" {
+                                    debug!("PING RECEVED from {}", sender_addr);
+                                    last_ping = Instant::now();
+                                }
+                            }
                         }
                     }
                 }
-                Err(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => error!("Receving data error {}", e),
             }
 
             if Instant::now() - last_ping > ping_timeout {
-                eprintln!("Client not send PING");
+                error!("Client not send PING");
                 return;
-            }
-
-            if Instant::now() - last_send < Duration::from_millis(interval_ms) {
-                continue;
-            }
-
-            let mut quotes: Vec<StockQuote> = Vec::new();
-            for ticker in &tickers {
-                let quote = StockQuote::generate(&ticker);
-                quotes.push(quote);
-            }
-            match self.send_to(&quotes, &target_addr) {
-                Ok(_) => {
-                    last_send = Instant::now();
-                    println!("Data sended: {:?}\n", quotes);
-                }
-                Err(e) => eprintln!("Sending error: {}", e),
             }
         }
     }

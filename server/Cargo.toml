@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 market_data = { path = "../market_data"}
+log = "0.4"
+env_logger = "0.11"

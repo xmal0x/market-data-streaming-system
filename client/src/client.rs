@@ -1,10 +1,10 @@
+use log::{debug, error};
+use market_data::StockQuote;
 use std::{
     net::UdpSocket,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-
-use market_data::StockQuote;
 
 pub struct StockReceiver {
     socket: UdpSocket,
@@ -19,7 +19,7 @@ impl StockReceiver {
     pub fn start_in_thread(self) -> JoinHandle<()> {
         thread::spawn(move || {
             if let Err(e) = self.receive_loop() {
-                eprintln!("Error in receive_loop {}", e);
+                error!("Error in receive_loop {}", e);
             }
         })
     }
@@ -31,15 +31,14 @@ impl StockReceiver {
         let mut server_addr = String::new();
 
         self.socket
-            .set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
+            .set_read_timeout(Some(Duration::from_millis(200)))?;
 
         println!("Waiting data...");
 
         loop {
             if !&server_addr.is_empty() && Instant::now() - last_ping >= ping_timeout {
                 self.socket.send_to(b"PING", &server_addr)?;
-                println!("PING SENDED to {}", &server_addr);
+                debug!("PING SENDED to {}", &server_addr);
                 last_ping = Instant::now();
             }
 
@@ -51,17 +50,21 @@ impl StockReceiver {
                     let data = str::from_utf8(&buf[..number_of_bytes])?;
                     let data = data.split(",");
                     for quote in data {
-                        let quote = StockQuote::from_string(quote).unwrap();
-                        println!(
-                            "T:{} P:{} V:{} T:{}",
-                            quote.ticker, quote.price, quote.volume, quote.timestamp
-                        );
+                        match StockQuote::from_string(quote) {
+                            Some(quote) => {
+                                println!(
+                                    "Ticker:{} Price:{} Volume:{} Timestamp:{}",
+                                    quote.ticker, quote.price, quote.volume, quote.timestamp
+                                );
+                            }
+                            None => error!("Parsing stock error"),
+                        }
                     }
                     println!("\n");
                 }
-                Err(e) => {
-                    // eprintln!("Error data receving: {}", e)
-                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => return Err(Box::new(e)),
             }
         }
     }

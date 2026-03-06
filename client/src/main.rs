@@ -1,13 +1,13 @@
+mod client;
+
+use crate::client::StockReceiver;
+use clap::Parser;
+use log::{debug, error};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Write},
     net::TcpStream,
 };
-
-use crate::client::StockReceiver;
-use clap::Parser;
-
-mod client;
 
 #[derive(Parser)]
 #[command(name = "StockClient")]
@@ -23,13 +23,14 @@ pub struct ClientCli {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    env_logger::init();
     let cli = ClientCli::parse();
 
     let server = cli.server;
     let bind_addr = cli.udp;
     let file = cli.file;
 
-    println!("params: {} {} {}\n\n", server, bind_addr, file);
+    debug!("params: {} {} {}\n\n", server, bind_addr, file);
     {
         let mut stream = TcpStream::connect(server)?;
 
@@ -43,16 +44,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut reader = BufReader::new(stream);
         reader.read_line(&mut line)?;
         if !line.starts_with("OK") {
-            return Err(format!("Server rejected command: {}", line.trim()).into());
+            error!("Server rejected command: {}", line.trim());
         }
-        print!("FROM SERVER: {}", line);
     }
 
     println!("Command accepted, starting UDP receiver");
 
     let receiver = StockReceiver::new(&bind_addr)?;
     let handle = receiver.start_in_thread();
-    println!("Start receving data...");
+    debug!("Start receving data...");
 
     let _ = handle.join();
 

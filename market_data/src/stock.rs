@@ -36,14 +36,16 @@ impl StockQuote {
         use rand::Rng;
         let mut rng = rand::rng();
 
+        let timestamp = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(t) => t.as_secs(),
+            Err(_) => panic!("SystemTime before UNIX EPOCH!"),
+        };
+
         Self {
             ticker: ticker.to_string(),
             price: rng.random_range(0.0..1000.0),
             volume: rng.random_range(0..30),
-            timestamp: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
+            timestamp,
         }
     }
 }
