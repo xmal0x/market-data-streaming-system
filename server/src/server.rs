@@ -20,72 +20,73 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
     match reader.read_line(&mut line) {
         Ok(0) => {}
         Ok(_) => {
-            let mut parts = line.split_whitespace();
+            let mut chunks = line.split_whitespace();
 
-            let response = match parts.next() {
-                Some("STREAM") => {
-                    let addr = parts.next();
-                    let tickers = parts.next();
+            let Some("STREAM") = chunks.next() else {
+                write_all(&mut stream, "ERR: unknown command");
+                return;
+            };
 
-                    if let (Some(addr), Some(tickers)) = (addr, tickers) {
-                        let tickers: HashSet<String> = tickers
-                            .split(',')
-                            .map(|t| t.trim().to_string())
-                            .filter(|t| !t.is_empty())
-                            .collect();
+            let Some(addr) = chunks.next() else {
+                write_all(&mut stream, "ERR: usage STREAM <address> <ticker1,ticker2>");
+                return;
+            };
 
-                        if !tickers.is_empty() {
-                            let addr = addr.to_string();
+            let Some(tickers) = chunks.next() else {
+                write_all(&mut stream, "ERR: usage STREAM <address> <ticker1,ticker2>");
+                return;
+            };
 
-                            match StockSender::new(SENDER_ADDR) {
-                                Ok(sender) => {
-                                    let (dispatch_sender, dispatch_receiver) = mpsc::channel();
-                                    match channel_sender
-                                        .send(DispatcherMessage::AddClient(dispatch_sender))
-                                    {
-                                        Ok(_) => {
-                                            let _ = thread::spawn(move || {
-                                                println!("UDP broadcast thread started");
-                                                sender.start_broadcasting(
-                                                    addr,
-                                                    BROADCAST_INTERVAL_MS,
-                                                    &tickers,
-                                                    dispatch_receiver,
-                                                );
-                                            });
-                                            "OK\n".to_string()
-                                        }
-                                        Err(e) => {
-                                            error!("Message for add client error: {e}");
-                                            "ERR: dispatcher unavailable\n".to_string()
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    error!("Sending error: {e}\n");
-                                    "ERR: failed to create udp sender\n".to_string()
-                                }
-                            }
-                        } else {
-                            "ERR: Empty tickers!\n".to_string()
+            let tickers: HashSet<String> = tickers
+                .split(',')
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+
+            if tickers.is_empty() {
+                write_all(&mut stream, "ERR: Empty tickers");
+                return;
+            }
+
+            let addr = addr.to_string();
+
+            match StockSender::new(SENDER_ADDR) {
+                Ok(sender) => {
+                    let (dispatch_sender, dispatch_receiver) = mpsc::channel();
+                    match channel_sender.send(DispatcherMessage::AddClient(dispatch_sender)) {
+                        Ok(_) => {
+                            let _ = thread::spawn(move || {
+                                println!("UDP broadcast thread started");
+                                sender.start_broadcasting(
+                                    addr,
+                                    BROADCAST_INTERVAL_MS,
+                                    &tickers,
+                                    dispatch_receiver,
+                                );
+                            });
+                            write_all(&mut stream, "OK");
                         }
-                    } else {
-                        "ERR: usage STREAM <address> <ticker1,ticker2>\n".to_string()
+                        Err(e) => {
+                            error!("Message for add client error: {e}");
+                            write_all(&mut stream, "ERR: dispatcher unavailable");
+                            return;
+                        }
                     }
                 }
-                _ => "Unknown command\n".to_string(),
-            };
-
-            if let Err(e) = stream.write_all(response.as_bytes()) {
-                error!("Error: {e}");
-            };
-
-            if let Err(e) = stream.flush() {
-                error!("Error: {e}");
+                Err(e) => {
+                    error!("Sending error: {e}\n");
+                    write_all(&mut stream, "ERR: failed to create udp sender");
+                    return;
+                }
             }
         }
         Err(e) => {
             error!("Error: {e}");
         }
     }
+}
+
+fn write_all(stream: &mut TcpStream, msg: &str) {
+    let _ = stream.write_all(format!("{}\n", msg).as_bytes());
+    let _ = stream.flush();
 }
