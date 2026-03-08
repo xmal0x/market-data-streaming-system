@@ -29,15 +29,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = cli.server;
     let bind_addr = cli.udp;
     let file = cli.file;
+    debug!("CLI params: {} {} {}\n\n", server, bind_addr, file);
 
-    debug!("params: {} {} {}\n\n", server, bind_addr, file);
     {
         let mut stream = TcpStream::connect(server)?;
 
         let tickers = read_tikers(&file).map_err(Box::new)?;
+        if tickers.is_empty() {
+            return Err("Incorrect tickers file".into());
+        }
 
-        stream.write_all(format!("STREAM {} {}", bind_addr, tickers.join(",")).as_bytes())?;
-        stream.write_all(b"\n")?;
+        stream.write_all(format!("STREAM {} {}\n", bind_addr, tickers.join(",")).as_bytes())?;
+        // stream.write_all(b"\n")?;
         stream.flush()?;
 
         let mut line = String::new();
@@ -45,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         reader.read_line(&mut line)?;
         if !line.starts_with("OK") {
             error!("Server rejected command: {}", line.trim());
+            return Err(format!("Server rejected command: {}", line.trim()).into());
         }
     }
 
@@ -54,7 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let handle = receiver.start_in_thread();
     debug!("Start receving data...");
 
-    let _ = handle.join();
+    handle
+        .join()
+        .map_err(|e| format!("Received thread error: {:?}", e))?;
 
     Ok(())
 }

@@ -37,8 +37,13 @@ fn generator(sender: mpsc::Sender<DispatcherMessage>) {
     loop {
         let mut quotes: Vec<StockQuote> = Vec::new();
         for ticker in tickers {
-            let quote = StockQuote::generate(ticker);
-            quotes.push(quote);
+            match StockQuote::generate(ticker) {
+                Ok(quote) => quotes.push(quote),
+                Err(e) => {
+                    error!("GENERATE QUOTE ERROR {e}");
+                    return;
+                }
+            }
         }
 
         match sender.send(DispatcherMessage::Quotes(quotes)) {
