@@ -3,9 +3,9 @@ mod client;
 use crate::client::StockReceiver;
 use clap::Parser;
 use log::{debug, error};
+use market_data::get_tickers_from_file;
 use std::{
-    fs::File,
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Write},
     net::TcpStream,
 };
 
@@ -34,13 +34,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let mut stream = TcpStream::connect(server)?;
 
-        let tickers = read_tikers(&file).map_err(Box::new)?;
+        let tickers = get_tickers_from_file(&file).map_err(Box::new)?;
         if tickers.is_empty() {
             return Err("Incorrect tickers file".into());
         }
 
         stream.write_all(format!("STREAM {} {}\n", bind_addr, tickers.join(",")).as_bytes())?;
-        // stream.write_all(b"\n")?;
         stream.flush()?;
 
         let mut line = String::new();
@@ -63,24 +62,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("Received thread error: {:?}", e))?;
 
     Ok(())
-}
-
-fn read_tikers(filename: &str) -> Result<Vec<String>, std::io::Error> {
-    let f = File::open(filename)?;
-    let reader = io::BufReader::new(f);
-
-    let mut data: Vec<String> = Vec::new();
-
-    for line in reader.lines() {
-        let line = line?;
-        let line = line.trim();
-
-        if line.is_empty() {
-            continue;
-        }
-
-        data.push(line.to_string());
-    }
-
-    Ok(data)
 }

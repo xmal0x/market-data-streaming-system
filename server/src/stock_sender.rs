@@ -1,0 +1,116 @@
+use log::{debug, error, info};
+use market_data::StockQuote;
+use std::{
+    collections::HashSet,
+    net::{SocketAddr, UdpSocket},
+    str::FromStr,
+    sync::mpsc::{self, TryRecvError},
+    time::{Duration, Instant},
+};
+
+const PING_CHECK_TIMEOUT: u64 = 5;
+const READ_TIMEOUT: u64 = 200;
+
+pub struct StockSender {
+    socket: UdpSocket,
+}
+
+impl StockSender {
+    pub fn new(bind_addr: &str) -> Result<Self, std::io::Error> {
+        let socket = UdpSocket::bind(bind_addr)?;
+        Ok(Self { socket })
+    }
+
+    fn send_to(
+        &self,
+        quotes: &Vec<StockQuote>,
+        target_addr: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut prepared_data = String::new();
+        for quote in quotes {
+            let quote = quote.to_string();
+            prepared_data.push_str(&format!("{},", quote));
+        }
+
+        // remove last ','
+        if !prepared_data.is_empty() {
+            prepared_data.pop();
+        }
+
+        self.socket.send_to(prepared_data.as_bytes(), target_addr)?;
+        Ok(())
+    }
+
+    pub fn start_broadcasting(
+        &self,
+        target_addr: String,
+        interval_ms: u64,
+        tickers: HashSet<String>,
+        data_receiver: mpsc::Receiver<Vec<StockQuote>>,
+    ) -> () {
+        println!("Start broadcasting: {} {}", target_addr, interval_ms);
+
+        let mut last_ping = Instant::now();
+        let ping_timeout = Duration::from_secs(PING_CHECK_TIMEOUT);
+        if let Err(e) = self
+            .socket
+            .set_read_timeout(Some(Duration::from_millis(READ_TIMEOUT)))
+        {
+            error!("Set timeout error {}", e);
+            return;
+        }
+
+        loop {
+            match data_receiver.try_recv() {
+                Ok(data) => {
+                    let filtered = data
+                        .into_iter()
+                        .filter(|quote| tickers.contains(&quote.ticker))
+                        .collect();
+
+                    match self.send_to(&filtered, &target_addr) {
+                        Ok(_) => {
+                            debug!("Data sended: {:?}\n", filtered);
+                        }
+                        Err(e) => error!("Sending error: {}", e),
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    error!("Disconnected");
+                    return;
+                }
+            };
+
+            let mut buf = [0u8; 1024];
+
+            match self.socket.recv_from(&mut buf) {
+                Ok((number_of_bytes, sender_addr)) => {
+                    if let Ok(target_addr) = SocketAddr::from_str(&target_addr) {
+                        // PING must be from same address that was provided in STREAM command
+                        if sender_addr == target_addr {
+                            if let Ok(data) = str::from_utf8(&buf[..number_of_bytes]) {
+                                if data == "PING" {
+                                    debug!("Ping received from {}", sender_addr);
+                                    last_ping = Instant::now();
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => error!("Receving data error {}", e),
+            }
+
+            if Instant::now() - last_ping > ping_timeout {
+                println!(
+                    "Client not send Ping for last {}s, disconnected",
+                    PING_CHECK_TIMEOUT
+                );
+                info!("Client not send PING");
+                return;
+            }
+        }
+    }
+}
