@@ -69,14 +69,12 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
                         Err(e) => {
                             error!("Message for add client error: {e}");
                             write_all(&mut stream, "ERR: dispatcher unavailable");
-                            return;
                         }
                     }
                 }
                 Err(e) => {
                     error!("Sending error: {e}\n");
                     write_all(&mut stream, "ERR: failed to create udp sender");
-                    return;
                 }
             }
         }
