@@ -11,6 +11,11 @@ pub struct StockQuote {
     pub timestamp: u64,
 }
 
+const LOWER_PRICE: f64 = 0.0;
+const UPPER_PRICE: f64 = 100.0;
+const LOWER_VOLUME: u32 = 0;
+const UPPER_VOLUME: u32 = 30;
+
 impl Display for StockQuote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -22,7 +27,7 @@ impl Display for StockQuote {
 }
 
 impl StockQuote {
-    pub fn from_string(quote: &str) -> Option<Self> {
+    pub fn parse(quote: &str) -> Option<Self> {
         let mut parts = quote.split('|');
         if let (Some(ticker), Some(price), Some(volume), Some(timestamp)) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -42,22 +47,17 @@ impl StockQuote {
         }
     }
 
+    // MOCK generator
     pub fn generate(ticker: &str) -> Result<Self, SystemTimeError> {
         use rand::Rng;
         let mut rng = rand::rng();
 
-        let price_range = 0.0..1000.0;
-        let volume_range = 0..30;
-
-        let timestamp = match SystemTime::now().duration_since(UNIX_EPOCH) {
-            Ok(t) => t.as_secs(),
-            Err(e) => return Err(e),
-        };
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 
         Ok(Self {
             ticker: ticker.to_string(),
-            price: rng.random_range(price_range),
-            volume: rng.random_range(volume_range),
+            price: rng.random_range(LOWER_PRICE..UPPER_PRICE),
+            volume: rng.random_range(LOWER_VOLUME..UPPER_VOLUME),
             timestamp,
         })
     }

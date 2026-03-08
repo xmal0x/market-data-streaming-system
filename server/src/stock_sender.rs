@@ -4,7 +4,10 @@ use std::{
     collections::HashSet,
     net::{SocketAddr, UdpSocket},
     str::FromStr,
-    sync::mpsc::{self, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -21,33 +24,13 @@ impl StockSender {
         Ok(Self { socket })
     }
 
-    fn send_to(
-        &self,
-        quotes: &Vec<StockQuote>,
-        target_addr: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut prepared_data = String::new();
-        for quote in quotes {
-            let quote = quote.to_string();
-            prepared_data.push_str(&format!("{},", quote));
-        }
-
-        // remove last ','
-        if !prepared_data.is_empty() {
-            prepared_data.pop();
-        }
-
-        self.socket.send_to(prepared_data.as_bytes(), target_addr)?;
-        Ok(())
-    }
-
     pub fn start_broadcasting(
         &self,
         target_addr: String,
         interval_ms: u64,
-        tickers: HashSet<String>,
-        data_receiver: mpsc::Receiver<Vec<StockQuote>>,
-    ) -> () {
+        tickers: &HashSet<String>,
+        data_receiver: mpsc::Receiver<Arc<Vec<StockQuote>>>,
+    ) {
         println!("Start broadcasting: {} {}", target_addr, interval_ms);
 
         let mut last_ping = Instant::now();
@@ -60,57 +43,77 @@ impl StockSender {
             return;
         }
 
-        loop {
-            match data_receiver.try_recv() {
-                Ok(data) => {
-                    let filtered = data
-                        .into_iter()
-                        .filter(|quote| tickers.contains(&quote.ticker))
-                        .collect();
+        if let Ok(target_addr) = SocketAddr::from_str(&target_addr) {
+            loop {
+                match data_receiver.try_recv() {
+                    Ok(data) => {
+                        let filtered: Vec<StockQuote> = data
+                            .iter()
+                            .filter(|quote| tickers.contains(&quote.ticker))
+                            .cloned()
+                            .collect();
 
-                    match self.send_to(&filtered, &target_addr) {
-                        Ok(_) => {
-                            debug!("Data sended: {:?}\n", filtered);
+                        if filtered.is_empty() {
+                            continue;
                         }
-                        Err(e) => error!("Sending error: {}", e),
+
+                        match self.send_to(&filtered, target_addr) {
+                            Ok(_) => {
+                                debug!("Data sent: {:?}", filtered);
+                            }
+                            Err(e) => error!("Sending error: {}", e),
+                        }
                     }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        error!("Disconnected");
+                        return;
+                    }
+                };
+
+                let mut buf = [0u8; 1024];
+
+                match self.socket.recv_from(&mut buf) {
+                    Ok((number_of_bytes, sender_addr)) => {
+                        // PING must be from same address that was provided in STREAM command
+                        if sender_addr == target_addr
+                            && let Ok(data) = str::from_utf8(&buf[..number_of_bytes])
+                            && data == "PING"
+                        {
+                            debug!("Ping received from {}", sender_addr);
+                            last_ping = Instant::now();
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(e) => error!("Receiving data error {}", e),
                 }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    error!("Disconnected");
+
+                if last_ping.elapsed() > ping_timeout {
+                    println!(
+                        "Client not send Ping for last {}s, disconnected",
+                        PING_CHECK_TIMEOUT
+                    );
+                    info!("Client not send PING");
                     return;
                 }
-            };
-
-            let mut buf = [0u8; 1024];
-
-            match self.socket.recv_from(&mut buf) {
-                Ok((number_of_bytes, sender_addr)) => {
-                    if let Ok(target_addr) = SocketAddr::from_str(&target_addr) {
-                        // PING must be from same address that was provided in STREAM command
-                        if sender_addr == target_addr {
-                            if let Ok(data) = str::from_utf8(&buf[..number_of_bytes]) {
-                                if data == "PING" {
-                                    debug!("Ping received from {}", sender_addr);
-                                    last_ping = Instant::now();
-                                }
-                            }
-                        }
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => error!("Receving data error {}", e),
-            }
-
-            if Instant::now() - last_ping > ping_timeout {
-                println!(
-                    "Client not send Ping for last {}s, disconnected",
-                    PING_CHECK_TIMEOUT
-                );
-                info!("Client not send PING");
-                return;
             }
         }
+    }
+
+    fn send_to(
+        &self,
+        quotes: &[StockQuote],
+        target_addr: SocketAddr,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut prepared_data: Vec<String> = Vec::new();
+        for quote in quotes {
+            let quote = quote.to_string();
+            prepared_data.push(quote);
+        }
+
+        self.socket
+            .send_to(prepared_data.join(",").as_bytes(), target_addr)?;
+        Ok(())
     }
 }

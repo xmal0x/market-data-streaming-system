@@ -24,42 +24,43 @@ pub struct ClientCli {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
-    let cli = ClientCli::parse();
+    let ClientCli { server, udp, file } = ClientCli::parse();
 
-    let server = cli.server;
-    let bind_addr = cli.udp;
-    let file = cli.file;
-    debug!("CLI params: {} {} {}\n\n", server, bind_addr, file);
+    debug!("CLI params: {} {} {}", server, udp, file);
 
-    {
-        let mut stream = TcpStream::connect(server)?;
-
-        let tickers = get_tickers_from_file(&file).map_err(Box::new)?;
-        if tickers.is_empty() {
-            return Err("Incorrect tickers file".into());
-        }
-
-        stream.write_all(format!("STREAM {} {}\n", bind_addr, tickers.join(",")).as_bytes())?;
-        stream.flush()?;
-
-        let mut line = String::new();
-        let mut reader = BufReader::new(stream);
-        reader.read_line(&mut line)?;
-        if !line.starts_with("OK") {
-            error!("Server rejected command: {}", line.trim());
-            return Err(format!("Server rejected command: {}", line.trim()).into());
-        }
-    }
+    connect(&server, &file, &udp)?;
 
     println!("Command accepted, starting UDP receiver");
 
-    let receiver = StockReceiver::new(&bind_addr)?;
+    let receiver = StockReceiver::new(&udp)?;
     let handle = receiver.start_in_thread();
-    debug!("Start receving data...");
+    debug!("Start receiving data...");
 
-    handle
+    let _ = handle
         .join()
         .map_err(|e| format!("Received thread error: {:?}", e))?;
+
+    Ok(())
+}
+
+fn connect(server: &str, file: &str, bind_addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stream = TcpStream::connect(server)?;
+
+    let tickers = get_tickers_from_file(file)?;
+    if tickers.is_empty() {
+        return Err("Error whyle reading tickers file".into());
+    }
+
+    stream.write_all(format!("STREAM {} {}\n", bind_addr, tickers.join(",")).as_bytes())?;
+    stream.flush()?;
+
+    let mut line = String::new();
+    let mut reader = BufReader::new(stream);
+    reader.read_line(&mut line)?;
+    if !line.starts_with("OK") {
+        error!("Server rejected command: {}", line.trim());
+        return Err(format!("Server rejected command: {}", line.trim()).into());
+    }
 
     Ok(())
 }

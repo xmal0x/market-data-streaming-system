@@ -4,7 +4,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::TcpStream,
     sync::mpsc,
-    thread::{self},
+    thread,
 };
 
 use crate::{stock_sender::StockSender, types::DispatcherMessage};
@@ -18,16 +18,9 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
     let mut line = String::new();
 
     match reader.read_line(&mut line) {
-        Ok(0) => {
-            return;
-        }
+        Ok(0) => {}
         Ok(_) => {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-
-            let mut parts = trimmed.split_whitespace();
+            let mut parts = line.split_whitespace();
 
             let response = match parts.next() {
                 Some("STREAM") => {
@@ -56,11 +49,11 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
                                                 sender.start_broadcasting(
                                                     addr,
                                                     BROADCAST_INTERVAL_MS,
-                                                    tickers,
+                                                    &tickers,
                                                     dispatch_receiver,
                                                 );
                                             });
-                                            format!("OK\n").to_string()
+                                            "OK\n".to_string()
                                         }
                                         Err(e) => {
                                             error!("Message for add client error: {e}");
@@ -74,10 +67,10 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
                                 }
                             }
                         } else {
-                            "ERR: Empty tickers!".to_string()
+                            "ERR: Empty tickers!\n".to_string()
                         }
                     } else {
-                        "ERR: usage STREAM <address> <ticker1,ticker2>".to_string()
+                        "ERR: usage STREAM <address> <ticker1,ticker2>\n".to_string()
                     }
                 }
                 _ => "Unknown command\n".to_string(),
@@ -91,8 +84,8 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
                 error!("Error: {e}");
             }
         }
-        Err(_) => {
-            return;
+        Err(e) => {
+            error!("Error: {e}");
         }
     }
 }
