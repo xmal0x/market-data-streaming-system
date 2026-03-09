@@ -2,7 +2,7 @@ mod client;
 
 use crate::client::StockReceiver;
 use clap::Parser;
-use log::{debug, error};
+use log::{debug, error, info};
 use market_data::get_tickers_from_file;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     connect(&server, &file, &udp)?;
 
-    println!("Command accepted, starting UDP receiver");
+    info!("Command accepted, starting UDP receiver");
 
     let receiver = StockReceiver::new(&udp)?;
     let handle = receiver.start_in_thread();

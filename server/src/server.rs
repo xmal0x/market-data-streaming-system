@@ -1,4 +1,4 @@
-use log::error;
+use log::{error, info};
 use std::{
     collections::HashSet,
     io::{BufRead, BufReader, Write},
@@ -56,7 +56,7 @@ pub fn handle_client(mut stream: TcpStream, channel_sender: mpsc::Sender<Dispatc
                     match channel_sender.send(DispatcherMessage::AddClient(dispatch_sender)) {
                         Ok(_) => {
                             let _ = thread::spawn(move || {
-                                println!("UDP broadcast thread started");
+                                info!("UDP broadcast thread started");
                                 sender.start_broadcasting(
                                     addr,
                                     BROADCAST_INTERVAL_MS,

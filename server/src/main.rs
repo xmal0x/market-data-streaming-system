@@ -6,7 +6,7 @@ mod stock_sender;
 mod types;
 
 use crate::{dispatcher::run_dispatcher, generator::run_generator, server::handle_client};
-use log::error;
+use log::{error, info};
 use std::{net::TcpListener, sync::mpsc, thread};
 
 const TCP_SERVER_ADDR: &str = "127.0.0.1:7878";
@@ -31,7 +31,7 @@ fn main() -> std::io::Result<()> {
     });
 
     let listener = TcpListener::bind(TCP_SERVER_ADDR)?;
-    println!("Server listening {}", TCP_SERVER_ADDR);
+    info!("Server listening {}", TCP_SERVER_ADDR);
 
     for stream in listener.incoming() {
         match stream {

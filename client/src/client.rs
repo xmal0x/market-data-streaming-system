@@ -1,4 +1,4 @@
-use log::{debug, error};
+use log::{debug, error, info};
 use market_data::StockQuote;
 use std::str;
 use std::{
@@ -36,7 +36,7 @@ impl StockReceiver {
         self.socket
             .set_read_timeout(Some(Duration::from_millis(READ_TIMEOUT)))?;
 
-        println!("Waiting data...");
+        info!("Waiting data...");
 
         loop {
             if let Some(addr) = server_addr
@@ -58,7 +58,7 @@ impl StockReceiver {
                     for quote in chunks {
                         match StockQuote::parse(quote) {
                             Some(quote) => {
-                                println!(
+                                info!(
                                     "Ticker:{} Price:{} Volume:{} Timestamp:{}",
                                     quote.ticker, quote.price, quote.volume, quote.timestamp
                                 );
@@ -66,7 +66,7 @@ impl StockReceiver {
                             None => error!("Parsing stock error"),
                         }
                     }
-                    println!();
+                    info!("");
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}

@@ -31,7 +31,7 @@ impl StockSender {
         tickers: &HashSet<String>,
         data_receiver: mpsc::Receiver<Arc<Vec<StockQuote>>>,
     ) {
-        println!("Start broadcasting: {} {}", target_addr, interval_ms);
+        info!("Start broadcasting: {} {}", target_addr, interval_ms);
 
         let mut last_ping = Instant::now();
         let ping_timeout = Duration::from_secs(PING_CHECK_TIMEOUT);
@@ -90,7 +90,7 @@ impl StockSender {
                 }
 
                 if last_ping.elapsed() > ping_timeout {
-                    println!(
+                    info!(
                         "Client not send Ping for last {}s, disconnected",
                         PING_CHECK_TIMEOUT
                     );
@@ -98,6 +98,8 @@ impl StockSender {
                     return;
                 }
             }
+        } else {
+            error!("Parsing address error {}", target_addr)
         }
     }
 
