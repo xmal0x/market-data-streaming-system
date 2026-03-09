@@ -1,0 +1,7 @@
+[workspace]
+members = [
+  "client",
+  "server",
+  "market_data"
+]
+resolver = "2"
